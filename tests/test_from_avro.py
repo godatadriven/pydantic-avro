@@ -505,3 +505,84 @@ def test_generated_enum_is_a_strenum_and_str_returns_the_value():
     assert str(namespace["Status"].passed) == "passed"
     assert f"{namespace['Status'].failed}" == "failed"
     assert namespace["Test"](status="passed").status is namespace["Status"].passed
+
+
+INJECTED = "__import__('os').system('true')"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(
+            {"name": "Test", "type": "record", "fields": [{"name": f"a: str = {INJECTED};b", "type": "string"}]},
+            id="field-name-statement",
+        ),
+        pytest.param(
+            {"name": "Test", "type": "record", "fields": [{"name": f"a: str = {INJECTED}\n    b", "type": "string"}]},
+            id="field-name-newline",
+        ),
+        pytest.param(
+            {"name": "Test", "type": "record", "fields": [{"name": "a\n", "type": "string"}]},
+            id="field-name-trailing-newline",
+        ),
+        pytest.param(
+            {"name": f"Test(BaseModel):\n    pass\n{INJECTED}\nclass Z", "type": "record", "fields": []},
+            id="record-name",
+        ),
+        pytest.param(
+            {
+                "name": "Test",
+                "type": "record",
+                "fields": [
+                    {"name": "a", "type": {"type": "record", "name": f"Nested:\n    pass\n{INJECTED}\nclass Z", "fields": []}}
+                ],
+            },
+            id="nested-record-name",
+        ),
+        pytest.param(
+            {
+                "name": "Test",
+                "type": "record",
+                "fields": [
+                    {"name": "a", "type": {"type": "enum", "name": f"E(StrEnum):\n    x = {INJECTED}\nclass Z", "symbols": ["x"]}}
+                ],
+            },
+            id="enum-name",
+        ),
+        pytest.param(
+            {
+                "name": "Test",
+                "type": "record",
+                "fields": [{"name": "a", "type": {"type": "enum", "name": "E", "symbols": [f"x = {INJECTED}\n    y"]}}],
+            },
+            id="enum-symbol",
+        ),
+        pytest.param(
+            {
+                "name": "Test",
+                "type": "record",
+                "fields": [{"name": "a", "type": ["null", {"type": "enum", "name": "E", "symbols": ['x"; ' + INJECTED + ' #']}]}],
+            },
+            id="unioned-enum-symbol",
+        ),
+        pytest.param(
+            {"name": "Test", "type": "record", "fields": [{"name": 1, "type": "string"}]},
+            id="non-string-name",
+        ),
+    ],
+)
+def test_names_that_are_not_avro_names_are_rejected(schema):
+    """Names are written into the generated source, so anything but an Avro name must stop generation."""
+    with pytest.raises(ValueError, match="Invalid Avro name"):
+        avsc_to_pydantic(schema)
+
+
+def test_convert_file_writes_nothing_for_an_invalid_name(tmp_path):
+    avsc_file = tmp_path / "evil.avsc"
+    avsc_file.write_text(
+        json.dumps({"name": "Test", "type": "record", "fields": [{"name": f"a: str = {INJECTED};b", "type": "string"}]})
+    )
+    output_file = tmp_path / "model.py"
+    with pytest.raises(ValueError, match="Invalid Avro name"):
+        convert_file(str(avsc_file), str(output_file))
+    assert not output_file.exists()
