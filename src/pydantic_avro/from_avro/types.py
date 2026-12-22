@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Callable, Union
 
 from pydantic_avro.from_avro.class_registery import ClassRegistry
@@ -12,6 +13,16 @@ LOGICAL_TYPES = {
     "time-micros": "time",
     "date": "date",
 }
+
+
+AVRO_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def safe_name(name: object) -> str:
+    """Names end up verbatim in the generated source, so only names the Avro specification allows are accepted."""
+    if not isinstance(name, str) or not AVRO_NAME.fullmatch(name):
+        raise ValueError(f"Invalid Avro name: {name!r}")
+    return name
 
 
 AVRO_TO_PY_MAPPING = {
@@ -66,8 +77,8 @@ def enum_type_handler(t: dict) -> str:
         # comes from a direct enum
         type_info = t["type"]
 
-    name = type_info["name"]
-    symbols = type_info["symbols"]
+    name = safe_name(type_info["name"])
+    symbols = [safe_name(s) for s in type_info["symbols"]]
 
     if not ClassRegistry().has_class(name):
         enum_class = f"class {name}(StrEnum):\n"
@@ -89,7 +100,7 @@ def array_type_handler(t: dict) -> str:
 def record_type_handler(t: dict) -> str:
     """Gets the record type of a given Avro record type and adds it to the class registry"""
     t = t["type"] if isinstance(t["type"], dict) else t
-    name = t["name"]
+    name = safe_name(t["name"])
     fields = t["fields"] if "fields" in t else t["type"]["fields"]
     field_strings = [generate_field_string(field) for field in fields]
     class_body = "\n".join(field_strings) if field_strings else "    pass"
@@ -110,7 +121,7 @@ TYPE_HANDLERS = {
 
 def generate_field_string(field: dict) -> str:
     """Generate a string representing a field in the Pydantic model."""
-    n = field["name"]
+    n = safe_name(field["name"])
     t = get_pydantic_type(field)
     default = field.get("default")
     if field["type"] == "int" and "default" in field and isinstance(default, (bool, type(None))):
