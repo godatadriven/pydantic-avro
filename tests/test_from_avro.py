@@ -258,6 +258,43 @@ def test_avsc_to_pydantic_logical():
     )
 
 
+TIMESTAMP = {"type": "long", "logicalType": "timestamp-micros"}
+
+
+@pytest.mark.parametrize(
+    "avro_type, python_type",
+    [
+        (["null", TIMESTAMP], "Optional[datetime]"),
+        (["null", {"type": "int", "logicalType": "date"}], "Optional[date]"),
+        (["null", {"type": "long", "logicalType": "time-micros"}], "Optional[time]"),
+        (["null", {"type": "string", "logicalType": "uuid"}], "Optional[UUID]"),
+        (["null", {"type": "bytes", "logicalType": "decimal", "precision": 4, "scale": 2}], "Optional[Decimal]"),
+        ([TIMESTAMP, "string"], "Union[datetime,str]"),
+        ({"type": "array", "items": TIMESTAMP}, "List[datetime]"),
+        ({"type": "array", "items": ["null", TIMESTAMP]}, "List[Optional[datetime]]"),
+        ({"type": "map", "values": TIMESTAMP}, "Dict[str, datetime]"),
+    ],
+)
+def test_avsc_to_pydantic_nested_logical(avro_type, python_type):
+    schema = {"name": "Test", "type": "record", "fields": [{"name": "col1", "type": avro_type}]}
+    assert avsc_to_pydantic(schema).endswith(f"    col1: {python_type}\n")
+
+
+@pytest.mark.parametrize(
+    "field, python_type",
+    [
+        ({"type": {"type": "string", "avro.java.string": "String"}}, "str"),
+        ({"type": {"type": "long", "logicalType": "local-timestamp-micros"}}, "int"),
+        ({"type": ["null", {"type": "long", "logicalType": "local-timestamp-micros"}]}, "Optional[int]"),
+        ({"type": "long", "logicalType": "timestamp-micros"}, "int"),
+    ],
+    ids=["primitive as object", "unknown logical type", "unknown logical type in union", "logical type on the field"],
+)
+def test_avsc_to_pydantic_underlying_type(field, python_type):
+    schema = {"name": "Test", "type": "record", "fields": [{"name": "col1", **field}]}
+    assert avsc_to_pydantic(schema).endswith(f"    col1: {python_type}\n")
+
+
 def test_avsc_to_pydantic_complex():
     pydantic_code = avsc_to_pydantic(
         {

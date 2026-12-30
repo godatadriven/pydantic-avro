@@ -63,11 +63,6 @@ def map_type_handler(t: dict) -> str:
     return f"Dict[str, {get_pydantic_type(avro_value_type)}]"
 
 
-def logical_type_handler(t: dict) -> str:
-    """Get the Python type of a given Avro logical type"""
-    return LOGICAL_TYPES[t["type"]["logicalType"]]
-
-
 def enum_type_handler(t: dict) -> str:
     """Gets the enum type of a given Avro enum type and adds it to the class registry"""
     if t["type"] == "enum":
@@ -112,7 +107,6 @@ def record_type_handler(t: dict) -> str:
 TYPE_HANDLERS = {
     "list": list_type_handler,
     "map": map_type_handler,
-    "logical": logical_type_handler,
     "enum": enum_type_handler,
     "array": array_type_handler,
     "record": record_type_handler,
@@ -122,7 +116,8 @@ TYPE_HANDLERS = {
 def generate_field_string(field: dict) -> str:
     """Generate a string representing a field in the Pydantic model."""
     n = safe_name(field["name"])
-    t = get_pydantic_type(field)
+    # A logicalType next to the field's name is not part of its type, so Avro ignores it.
+    t = get_pydantic_type({k: v for k, v in field.items() if k != "logicalType"})
     default = field.get("default")
     if field["type"] == "int" and "default" in field and isinstance(default, (bool, type(None))):
         return f"    {n}: {t} = Field({default}, ge=-2**31, le=(2**31 - 1))"
@@ -142,10 +137,16 @@ def get_pydantic_type(t: Union[str, dict]) -> str:
     """Get the Pydantic type for a given Avro type"""
     if isinstance(t, str) or isinstance(t, list):
         t = {"type": t}
+    elif isinstance(t["type"], dict):
+        return get_pydantic_type(t["type"])
 
     if isinstance(t.get("type"), str):
         if ClassRegistry().has_class(t["type"]):
             return t["type"]
+
+        # Avro falls back to the underlying type when it does not know a logical type.
+        if t.get("logicalType") in LOGICAL_TYPES:
+            return LOGICAL_TYPES[t["logicalType"]]
 
         if t["type"] in AVRO_TO_PY_MAPPING:
             return AVRO_TO_PY_MAPPING[t["type"]]
@@ -159,10 +160,6 @@ def get_type_handler(t: dict) -> Callable:
     t = t["type"]
     if isinstance(t, str):
         h = TYPE_HANDLERS.get(t)
-    elif isinstance(t, dict) and "logicalType" in t:
-        h = TYPE_HANDLERS.get("logical")
-    elif isinstance(t, dict) and "type" in t:
-        h = TYPE_HANDLERS.get(t["type"])
     elif isinstance(t, list):
         h = TYPE_HANDLERS.get("list")
 
